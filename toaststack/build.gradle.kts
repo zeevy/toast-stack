@@ -101,7 +101,7 @@ afterEvaluate {
 
                 groupId = "com.siliconcircuits"
                 artifactId = "toaststack"
-                version = "1.6.0"
+                version = "1.6.1"
 
                 pom {
                     name.set("ToastStack")
