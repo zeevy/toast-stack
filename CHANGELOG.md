@@ -2,6 +2,19 @@
 
 Changes to the ToastStack library, newest first. "Behavior changes" lists what an app can notice without changing its code. "API" lists changes to public signatures; the public API is kept in `toaststack/api/toaststack.api`, and CI fails when it changes without an update.
 
+## Unreleased
+
+### Behavior changes
+
+- `handle.await()` and `handle.onDismiss {}` on a toast that has already gone (dismissed, timed out or evicted) answer at once with `DismissReason.Programmatic`. Before, `await()` waited forever and `onDismiss` was dropped. (#97)
+- With duplicate detection on, the `onDismiss` of a repeated `show()` call runs when the card goes, after the first card's. Before, it was dropped. (#98)
+- `onShow` runs once even when the screen rotates during the enter animation, and it uses the `onShow` set last through the handle. A toast dismissed during its enter animation no longer runs `onShow`. (#99)
+- `dismissAll()` on the main thread also removes a toast shown from a background thread just before it. While such a background show is still on its way to the main thread, other calls from the main thread wait behind it too, so they take effect a moment later. (#99)
+- While `pauseAll()` is in effect, toasts that come in from the queue start paused, and a touch release on a card no longer restarts its timer. (#99)
+- Raising `maxVisible` with `ToastStack.configure()` shows the toasts waiting in the queue at once. (#99)
+- `ToastStack.dismiss(id)` without a `hostTag` finds the toast on any host, not only the most recent one. (#99)
+- The auto overlay stays above views added to `android.R.id.content` later, such as a fragment. (#99)
+
 ## 1.6.0 (2026-11-08)
 
 ### Behavior changes

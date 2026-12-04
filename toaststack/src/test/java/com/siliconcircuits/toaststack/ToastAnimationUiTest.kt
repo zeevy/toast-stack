@@ -614,6 +614,30 @@ class ToastAnimationUiTest {
         composeTestRule.onNodeWithText("Kept").assertIsDisplayed()
     }
 
+    @Test
+    fun `a host rebuilt during the enter animation still runs onShow once`() {
+        val state = ToastStackState()
+        var hostShown by mutableStateOf(true)
+        var shows = 0
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.setContent {
+            if (hostShown) ToastStackHost(state = state)
+        }
+        state.show("Turning", duration = ToastDuration.Indefinite).onShow { shows++ }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(100) // the enter animation takes 300 ms
+
+        hostShown = false
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(100)
+        assertEquals(0, shows)
+        hostShown = true
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(1_000)
+
+        assertEquals(1, shows)
+    }
+
     // --- Gestures and actions ---
 
     @Test

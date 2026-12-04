@@ -422,6 +422,8 @@ state.show("Same message") // No new card. The first card shows "Same message (x
 
 While the card is still on screen, each repeat within the window restarts its auto dismiss timer and adds one to the count. The same message after the card has gone shows a new card. Pass `showRepeatCount = false` to hide the "(xN)" count.
 
+A repeat keeps the first card's look, actions and `onShow`. Its own `onDismiss` still runs when the card goes, after the first card's.
+
 ## Haptic and Sound
 
 ```kotlin

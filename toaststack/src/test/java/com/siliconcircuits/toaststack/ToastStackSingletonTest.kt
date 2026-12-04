@@ -189,6 +189,19 @@ class ToastStackSingletonTest {
     }
 
     @Test
+    fun `dismiss without a tag finds the toast on an older host`() {
+        val older = ToastStackState()
+        val newer = ToastStackState()
+        ToastStack.registerHost("older", older)
+        val handle = ToastStack.show("On the older host", duration = ToastDuration.Indefinite)!!
+        ToastStack.registerHost("newer", newer)
+
+        ToastStack.dismiss(handle.id)
+
+        assertTrue(older.toasts.isEmpty())
+    }
+
+    @Test
     fun `dismiss with unknown ID does not crash`() {
         val state = ToastStackState()
         ToastStack.registerHost("__test__", state)
