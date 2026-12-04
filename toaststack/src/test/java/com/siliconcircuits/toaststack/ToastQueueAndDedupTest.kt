@@ -161,6 +161,31 @@ class ToastQueueAndDedupTest {
     }
 
     @Test
+    fun `a merged duplicate still gets its own onDismiss`() {
+        val state = ToastStackState(deduplicationWindowMs = 5000)
+        val calls = mutableListOf<String>()
+        state.show("Same", duration = ToastDuration.Indefinite, onDismiss = { calls += "first" })
+        state.show("Same", duration = ToastDuration.Indefinite, onDismiss = { calls += "second" })
+
+        state.dismissAll()
+
+        assertEquals(listOf("first", "second"), calls)
+    }
+
+    @Test
+    fun `a duplicate merged into a queued card gets its own onDismiss`() {
+        val state = ToastStackState(maxVisible = 1, deduplicationWindowMs = 5000)
+        val calls = mutableListOf<String>()
+        state.show("Front", duration = ToastDuration.Indefinite)
+        state.show("Queued", duration = ToastDuration.Indefinite, onDismiss = { calls += "first" })
+        state.show("Queued", duration = ToastDuration.Indefinite, onDismiss = { calls += "second" })
+
+        state.dismissAll()
+
+        assertEquals(listOf("first", "second"), calls)
+    }
+
+    @Test
     fun `dedup disabled by default (window = 0)`() {
         val state = ToastStackState()
         state.show("Same")

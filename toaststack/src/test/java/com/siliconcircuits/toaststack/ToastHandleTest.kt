@@ -107,11 +107,14 @@ class ToastHandleTest {
     }
 
     @Test
-    fun `onDismiss on already dismissed toast is a no-op`() {
+    fun `onDismiss on an already dismissed toast fires at once with Programmatic`() {
         val handle = state.show("Test")
         handle.dismiss()
-        // Should not crash even though the toast is gone.
-        handle.onDismiss { }
+        val reasons = mutableListOf<DismissReason>()
+
+        handle.onDismiss { reasons += it }
+
+        assertEquals(listOf(DismissReason.Programmatic), reasons)
     }
 
     @Test
@@ -156,6 +159,33 @@ class ToastHandleTest {
         state.destroy()
 
         assertEquals(DismissReason.Programmatic, deferred.await())
+    }
+
+    @Test
+    fun `await on a dismissed toast returns Programmatic at once`() = runTest {
+        val handle = state.show("Gone", duration = ToastDuration.Indefinite)
+        handle.dismiss()
+
+        assertEquals(DismissReason.Programmatic, handle.await())
+    }
+
+    @Test
+    fun `await on a timed out toast returns Programmatic at once`() {
+        val handle = state.show("Short", duration = ToastDuration.Short)
+        testDispatcher.scheduler.advanceTimeBy(ToastDuration.Short.millis + 100)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(state.toasts.isEmpty())
+
+        runTest { assertEquals(DismissReason.Programmatic, handle.await()) }
+    }
+
+    @Test
+    fun `await on an evicted toast returns Programmatic at once`() = runTest {
+        val small = ToastStackState(maxVisible = 1)
+        val evicted = small.show("Old", duration = ToastDuration.Indefinite)
+        small.show("Urgent", duration = ToastDuration.Indefinite, priority = ToastPriority.Urgent)
+
+        assertEquals(DismissReason.Programmatic, evicted.await())
     }
 
     @Test

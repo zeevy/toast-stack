@@ -121,15 +121,28 @@ class ToastStackState(
         set(value) {
             if (field == value) return
             field = value
-            if (value) pauseAll() else resumeAll()
+            onMain { if (value) pauseAllTimers() else resumeAllTimers() }
         }
+
+    // Set by pauseAll() and cleared by resumeAll(). Like the screen reader
+    // pause, it also holds promoted toasts and survives a touch release.
+    private var pausedByApp = false
+
+    private val timersHeld: Boolean get() = pausedForAccessibility || pausedByApp
 
     /**
      * Ids of the toasts a host has already shown. A host made after a
      * configuration change shows these at once, without the enter animation,
-     * haptic, sound or onShow a second time.
+     * haptic or sound a second time.
      */
     internal val shownIds = mutableSetOf<String>()
+
+    /**
+     * Ids of the toasts whose onShow has run. Kept apart from [shownIds], so
+     * a configuration change during the enter animation still runs onShow
+     * once, in the new host.
+     */
+    internal val onShowRan = mutableSetOf<String>()
 
     /**
      * The clock for the dedup window and the timer pause math. A monotonic
@@ -186,10 +199,12 @@ class ToastStackState(
 
     /**
      * Runs [block] now on the main thread, or posts it there from any other
-     * thread. A call for [handleId] is also posted while that toast's add is.
+     * thread or while a background add is still posted.
      */
-    private fun onMain(handleId: String? = null, block: () -> Unit) {
-        val now = Looper.myLooper() == Looper.getMainLooper() && (handleId == null || handleId !in postedIds)
+    private fun onMain(block: () -> Unit) {
+        // While any background add is still posted, post this call too, so
+        // it runs after that add (a dismissAll() then also removes it).
+        val now = Looper.myLooper() == Looper.getMainLooper() && postedIds.isEmpty()
         if (now) block() else mainHandler.post(block)
     }
 
@@ -602,10 +617,13 @@ class ToastStackState(
         // update that card instead of adding a new one. This prevents a stack
         // of identical cards when the same event fires many times in a row.
         if (deduplicationWindowMs > 0 && toast.message.isNotEmpty()) {
-            val existing = bumpRepeat(toast.message, toast.lastShownAt)
+            val existing = bumpRepeat(toast)
             if (existing != null) return ToastHandle(existing.id, this)
         }
 
+        // A raised maxVisible (ToastStack.configure) may have left room
+        // that queued toasts take first.
+        promoteFromQueue()
         if (activeToasts.size < maxVisible) {
             // Slot available: show immediately regardless of priority.
             activeToasts.add(toast)
@@ -639,12 +657,18 @@ class ToastStackState(
      * Handles a duplicate of an active or queued toast with the same
      * [message]: adds one to its repeat count (when [showRepeatCount] is on)
      * and, for an active toast, restarts its auto dismiss timer so it stays
-     * on screen while the event keeps repeating.
+     * on screen while the event keeps repeating. The card keeps its own
+     * look, actions and onShow; the [incoming] toast's onDismiss is added
+     * after the card's own, so both run.
      *
      * @return The existing toast, or null if no card has this message.
      */
-    private fun bumpRepeat(message: String, now: Long): ToastData? {
+    private fun bumpRepeat(incoming: ToastData): ToastData? {
+        val message = incoming.message
+        val now = incoming.lastShownAt
         val count = if (showRepeatCount) 1 else 0
+        fun merge(card: ToastData) = card.copy(repeatCount = card.repeatCount + count, lastShownAt = now)
+            .let { merged -> incoming.onDismiss?.let { merged.withOnDismiss(it) } ?: merged }
         // The window counts from the card's last show or repeat.
         fun inWindow(card: ToastData) = now - card.lastShownAt < deduplicationWindowMs
         // An older card with the same message, out of its window, does not
@@ -652,7 +676,7 @@ class ToastStackState(
         val activeIndex = activeToasts.indexOfFirst { it.message == message && inWindow(it) }
         if (activeIndex != -1) {
             val current = activeToasts[activeIndex]
-            val updated = current.copy(repeatCount = current.repeatCount + count, lastShownAt = now)
+            val updated = merge(current)
             activeToasts[activeIndex] = updated
             if (updated.duration != ToastDuration.Indefinite) timers.restart(updated.id, updated.duration.millis)
             return updated
@@ -660,60 +684,61 @@ class ToastStackState(
         val queuedIndex = pendingQueue.indexOfFirst { it.message == message && inWindow(it) }
         if (queuedIndex != -1) {
             val current = pendingQueue[queuedIndex]
-            return current.copy(repeatCount = current.repeatCount + count, lastShownAt = now)
-                .also { pendingQueue[queuedIndex] = it }
+            return merge(current).also { pendingQueue[queuedIndex] = it }
         }
         return null
     }
 
     /**
-     * Promotes the next toast from the pending queue to the active list.
+     * Moves queued toasts to the active list while there is room.
      *
-     * Called automatically whenever a visible toast is removed. If the queue
-     * is empty, this is a no-op.
+     * Called whenever a visible toast is removed, before a new toast is
+     * added, and when [ToastStack.configure] changes the defaults. If the
+     * queue is empty, this is a no-op.
      */
     private fun promoteFromQueue() {
-        if (pendingQueue.isEmpty()) return
-        if (activeToasts.size >= maxVisible) return
-        val next = pendingQueue.removeAt(0)
-        activeToasts.add(next)
-        scheduleAutoDismiss(next)
+        while (pendingQueue.isNotEmpty() && activeToasts.size < maxVisible) {
+            val next = pendingQueue.removeAt(0)
+            activeToasts.add(next)
+            scheduleAutoDismiss(next)
+        }
     }
+
+    /** Lets queued toasts in when a raised maxVisible left room. Called by [ToastStack.configure]. */
+    internal fun promoteQueued() = onMain { if (!destroyed) promoteFromQueue() }
 
     /**
      * Applies [transform] to the toast with [id], whether it is on screen
      * or still waiting in the queue. Ignored when no toast has that id
      * (already dismissed). The [ToastHandle] chaining calls go through here.
      */
-    private fun updateToast(handleId: String, transform: (ToastData) -> ToastData) = onMain(handleId) {
+    private fun updateToast(handleId: String, transform: (ToastData) -> ToastData) = onMain {
         updateToastNow(handleId, transform)
     }
 
-    private fun updateToastNow(handleId: String, transform: (ToastData) -> ToastData) {
+    /** Returns false when no toast has that id, on screen or queued. */
+    private fun updateToastNow(handleId: String, transform: (ToastData) -> ToastData): Boolean {
         val id = aliases[handleId] ?: handleId
         val index = activeToasts.indexOfFirst { it.id == id }
         if (index != -1) {
             activeToasts[index] = transform(activeToasts[index])
-            return
+            return true
         }
         val queuedIndex = pendingQueue.indexOfFirst { it.id == id }
-        if (queuedIndex != -1) pendingQueue[queuedIndex] = transform(pendingQueue[queuedIndex])
+        if (queuedIndex == -1) return false
+        pendingQueue[queuedIndex] = transform(pendingQueue[queuedIndex])
+        return true
     }
 
     /**
      * Adds [callback] after the toast's current onDismiss callback, so both
-     * run. Used by [ToastHandle.onDismiss] and [ToastHandle.await].
+     * run. Used by [ToastHandle.onDismiss] and [ToastHandle.await]. When the
+     * toast has already gone (or the state is destroyed), [callback] runs at
+     * once with [DismissReason.Programmatic], so an await() never hangs.
      */
-    internal fun addOnDismiss(id: String, callback: (DismissReason) -> Unit) = onMain(id) {
-        // A destroyed state holds no toasts and never dismisses again.
-        if (destroyed) return@onMain callback(DismissReason.Programmatic)
-        updateToastNow(id) { toast ->
-            val existing = toast.onDismiss
-            toast.copy(onDismiss = { reason ->
-                existing?.invoke(reason)
-                callback(reason)
-            })
-        }
+    internal fun addOnDismiss(id: String, callback: (DismissReason) -> Unit) = onMain {
+        val added = !destroyed && updateToastNow(id) { it.withOnDismiss(callback) }
+        if (!added) callback(DismissReason.Programmatic)
     }
 
     /** Sets the onShow callback. Used by [ToastHandle.onShow]. */
@@ -784,7 +809,7 @@ class ToastStackState(
      * @param reason Why the toast is being dismissed. Defaults to
      *   [DismissReason.Programmatic] since this is a code initiated removal.
      */
-    fun dismiss(id: String, reason: DismissReason = DismissReason.Programmatic) = onMain(id) {
+    fun dismiss(id: String, reason: DismissReason = DismissReason.Programmatic) = onMain {
         removeSilently(aliases[id] ?: id, reason)
     }
 
@@ -800,6 +825,7 @@ class ToastStackState(
         activeToasts.clear()
         pendingQueue.clear()
         shownIds.clear()
+        onShowRan.clear()
         aliases.clear()
         snapshot.forEach { timers.clear(it.id) }
         // User code runs last, so a callback that throws cannot leave
@@ -827,13 +853,14 @@ class ToastStackState(
      *
      * Restarts the coroutine delay with whatever time was remaining when
      * [pauseTimer] was called. If the timer was never paused or the toast
-     * no longer exists, this call is silently ignored.
+     * no longer exists, this call is silently ignored. It is also ignored
+     * while [pauseAll] is in effect or a screen reader is on.
      *
      * @param id The unique identifier of the toast whose timer should resume.
      */
     fun resumeTimer(id: String) = onMain {
-        // A touch release must not undo the screen reader pause.
-        if (pausedForAccessibility || activeToasts.none { it.id == id }) return@onMain
+        // A touch release must not undo the screen reader pause or pauseAll().
+        if (timersHeld || activeToasts.none { it.id == id }) return@onMain
         timers.resume(id)
     }
 
@@ -842,10 +869,13 @@ class ToastStackState(
      *
      * The library does not call this by itself. An app can call it, for
      * example from Activity.onPause, so toasts don't expire while the user
-     * can't see them, and call [resumeAll] when the app returns.
+     * can't see them, and call [resumeAll] when the app returns. Until then,
+     * new and promoted toasts also start paused, and a touch release on a
+     * card does not restart its timer.
      */
     fun pauseAll() = onMain {
-        activeToasts.forEach { pauseTimer(it.id) }
+        pausedByApp = true
+        pauseAllTimers()
     }
 
     /**
@@ -853,10 +883,20 @@ class ToastStackState(
      *
      * Typically called when the app returns to the foreground
      * (Activity's onResume) to continue the countdowns that were
-     * paused by [pauseAll].
+     * paused by [pauseAll]. While a screen reader is on, the timers stay
+     * paused.
      */
     fun resumeAll() = onMain {
-        activeToasts.forEach { resumeTimer(it.id) }
+        pausedByApp = false
+        resumeAllTimers()
+    }
+
+    private fun pauseAllTimers() = activeToasts.forEach { timers.pause(it.id) }
+
+    // Nothing resumes while the screen reader or the app still holds the timers.
+    private fun resumeAllTimers() {
+        if (timersHeld) return
+        activeToasts.forEach { timers.resume(it.id) }
     }
 
     /**
@@ -907,6 +947,7 @@ class ToastStackState(
         if (active != null) {
             activeToasts.remove(active)
             shownIds.remove(id)
+            onShowRan.remove(id)
             timers.clear(id)
             if (promote) promoteFromQueue()
         } else {
@@ -921,10 +962,20 @@ class ToastStackState(
      */
     private fun scheduleAutoDismiss(toast: ToastData) {
         if (toast.duration == ToastDuration.Indefinite) return
-        // While a screen reader is on, start paused with the full time kept.
-        if (pausedForAccessibility) timers.startPaused(toast.id, toast.duration.millis)
+        // While a screen reader is on or the app paused all, start paused
+        // with the full time kept.
+        if (timersHeld) timers.startPaused(toast.id, toast.duration.millis)
         else timers.start(toast.id, toast.duration.millis)
     }
+}
+
+/** This toast with [callback] run after its current onDismiss, so both run. */
+private fun ToastData.withOnDismiss(callback: (DismissReason) -> Unit): ToastData {
+    val existing = onDismiss
+    return copy(onDismiss = { reason ->
+        existing?.invoke(reason)
+        callback(reason)
+    })
 }
 
 /**

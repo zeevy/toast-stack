@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -135,6 +136,26 @@ internal class ToastStackInitializer : Initializer<Unit> {
                 }
                 rootView.addView(overlayView)
                 overlayView.bringToFront()
+                // A view added to android.R.id.content later (a fragment) would
+                // draw over the toasts, so move the overlay up again. Only when
+                // the child count changes, so a view that also moves itself to
+                // the top cannot start a layout loop. Not a hierarchy listener:
+                // that would replace the app's.
+                rootView.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+                    private var childCount = rootView.childCount
+
+                    override fun onGlobalLayout() {
+                        val index = rootView.indexOfChild(overlayView)
+                        if (index == -1) {
+                            // setContentView removed it; the next resume adds a new one.
+                            rootView.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                            return
+                        }
+                        if (rootView.childCount == childCount) return
+                        childCount = rootView.childCount
+                        if (index != childCount - 1) overlayView.bringToFront()
+                    }
+                })
             }
 
             override fun onActivityPaused(activity: Activity) {}

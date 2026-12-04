@@ -74,6 +74,17 @@ class ThreadingTest {
     }
 
     @Test
+    fun `a main thread dismissAll right after a background show removes the toast`() {
+        val state = ToastStackState()
+        thread { state.show("Hi", duration = ToastDuration.Indefinite) }.join()
+
+        state.dismissAll() // before the posted add has run
+        idleFor(0)
+
+        assertTrue(state.toasts.isEmpty())
+    }
+
+    @Test
     fun `onDismiss added on main right after a background show still fires`() {
         val state = ToastStackState()
         lateinit var handle: ToastHandle

@@ -596,6 +596,34 @@ class ToastStackStateTest {
     }
 
     @Test
+    fun `a toast promoted while pauseAll holds does not time out`() {
+        val small = ToastStackState(maxVisible = 1)
+        val front = small.show("Front", duration = ToastDuration.Indefinite)
+        small.show("Queued", duration = ToastDuration.Short)
+        small.pauseAll()
+
+        front.dismiss()
+        advance(ToastDuration.Short.millis + 100)
+        assertEquals(listOf("Queued"), small.toasts.map { it.message })
+
+        small.resumeAll()
+        advance(ToastDuration.Short.millis + 100)
+        assertTrue(small.toasts.isEmpty())
+    }
+
+    @Test
+    fun `a touch release does not undo pauseAll`() {
+        val handle = state.show("Held", duration = ToastDuration.Short)
+        state.pauseAll()
+
+        state.pauseTimer(handle.id)
+        state.resumeTimer(handle.id)
+        advance(ToastDuration.Short.millis + 100)
+
+        assertEquals(1, state.toasts.size)
+    }
+
+    @Test
     fun `pauseAll and resumeAll do not remove toasts`() {
         state.show("A", duration = ToastDuration.Indefinite)
         state.show("B", duration = ToastDuration.Indefinite)

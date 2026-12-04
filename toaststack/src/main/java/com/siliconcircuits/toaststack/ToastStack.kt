@@ -111,7 +111,8 @@ object ToastStack {
      *
      * A later call also reaches an overlay that is already on screen. The
      * toast defaults apply to the next toast shown. A toast already on
-     * screen keeps its own duration. [contentPadding] and [globalStyle] are
+     * screen keeps its own duration. A raised [maxVisible] lets toasts that
+     * wait in the queue in at once. [contentPadding] and [globalStyle] are
      * read only when an Activity's overlay is first created.
      *
      * @param contentPadding Space between screen edges and the toast column.
@@ -172,6 +173,7 @@ object ToastStack {
         this.colorSource = colorSource
         this.theme = theme
         this.autoOverlay = autoOverlay
+        hostRegistry.values.forEach { it.promoteQueued() }
     }
 
     /**
@@ -514,10 +516,15 @@ object ToastStack {
      * this call is silently ignored.
      *
      * @param id The unique toast identifier.
-     * @param hostTag Target a specific host, or null for the default.
+     * @param hostTag Target a specific host, or null to look on every
+     *   registered host (ids are unique, so only the toast's own host has it).
      */
     fun dismiss(id: String, hostTag: String? = null) {
-        findHost(hostTag)?.dismiss(id)
+        if (hostTag != null) {
+            hostRegistry[hostTag]?.dismiss(id)
+        } else {
+            hostRegistry.values.forEach { it.dismiss(id) }
+        }
     }
 
     /**

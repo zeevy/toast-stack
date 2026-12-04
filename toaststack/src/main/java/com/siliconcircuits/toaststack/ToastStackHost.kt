@@ -255,15 +255,23 @@ private fun ToastSlot(
         // Dismissed before this frame: let the exit run, do not show it.
         if (state.toasts.none { it.id == toast.id }) return@LaunchedEffect
         visibilityMap[toast.id] = true
-        // Shown before a configuration change: no second time.
-        if (!state.shownIds.add(toast.id)) return@LaunchedEffect
-        if (toast.hapticEnabled) ToastFeedback.haptic(view, toast.type)
-        if (toast.soundEnabled) {
-            // Preparing a ringtone does file and binder work.
-            launch(Dispatchers.IO) { ToastFeedback.playSound(context, toast.soundUri) }
+        // Shown before a configuration change: no enter effects a second time.
+        val firstShow = state.shownIds.add(toast.id)
+        if (firstShow) {
+            if (toast.hapticEnabled) ToastFeedback.haptic(view, toast.type)
+            if (toast.soundEnabled) {
+                // Preparing a ringtone does file and binder work.
+                launch(Dispatchers.IO) { ToastFeedback.playSound(context, toast.soundUri) }
+            }
+            delay(staggeredConfig.enterDurationMillis.toLong())
         }
-        delay(staggeredConfig.enterDurationMillis.toLong())
-        toast.onShow?.invoke()
+        // A rotation during the enter animation cancels this effect before
+        // onShow, so the next host runs it. Read the toast as it is now: a
+        // handle may have set onShow after the first frame, or dismissed it.
+        if (toast.id in state.onShowRan) return@LaunchedEffect
+        val current = state.toasts.find { it.id == toast.id } ?: return@LaunchedEffect
+        state.onShowRan += toast.id
+        current.onShow?.invoke()
     }
 
     val isVisible = visibilityMap[toast.id] ?: false

@@ -45,6 +45,19 @@ class GlobalDefaultsTest {
     }
 
     @Test
+    fun `raising maxVisible lets queued toasts in`() {
+        ToastStack.configure(maxVisible = 1)
+        state.show("A", duration = ToastDuration.Indefinite)
+        state.show("B", duration = ToastDuration.Indefinite)
+        state.show("C", duration = ToastDuration.Indefinite)
+        assertEquals(1, state.toasts.size)
+
+        ToastStack.configure(maxVisible = 3)
+
+        assertEquals(listOf("A", "B", "C"), state.toasts.map { it.message })
+    }
+
+    @Test
     fun `toast shown after configure uses the new default duration`() {
         ToastStack.configure(defaultDuration = ToastDuration.Custom(8_000))
         ToastStack.warning("x")

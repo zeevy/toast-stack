@@ -123,6 +123,23 @@ class AutoOverlayActivityTest {
     }
 
     @Test
+    fun `a view added to the content later does not cover the overlay`() {
+        val activity = launch().get()
+        val content = activity.findViewById<ViewGroup>(android.R.id.content)
+
+        content.addView(View(activity)) // like a fragment added to android.R.id.content
+        content.viewTreeObserver.dispatchOnGlobalLayout()
+        idle()
+        assertEquals(AUTO_OVERLAY_TAG, content.getChildAt(content.childCount - 1).tag)
+
+        // With no new child, a second layout pass moves nothing.
+        val order = (0 until content.childCount).map { content.getChildAt(it) }
+        content.viewTreeObserver.dispatchOnGlobalLayout()
+        idle()
+        assertEquals(order, (0 until content.childCount).map { content.getChildAt(it) })
+    }
+
+    @Test
     fun `an Activity with no content view resumes and shows toasts`() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         idle()

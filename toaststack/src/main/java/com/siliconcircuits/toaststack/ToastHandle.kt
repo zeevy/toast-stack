@@ -158,6 +158,9 @@ class ToastHandle internal constructor(
      * `show()` parameter, this method wraps both callbacks so they
      * are both invoked. The original callback fires first.
      *
+     * If the toast has already gone (dismissed, timed out or evicted),
+     * [callback] runs at once with [DismissReason.Programmatic].
+     *
      * @param callback A function receiving the [DismissReason] explaining
      *   why the toast was removed.
      * @return This handle for further chaining.
@@ -173,7 +176,8 @@ class ToastHandle internal constructor(
      *
      * If the coroutine is cancelled while waiting (e.g., the ViewModel
      * is cleared), the toast is automatically dismissed with
-     * [DismissReason.Programmatic].
+     * [DismissReason.Programmatic]. If the toast has already gone, it
+     * returns [DismissReason.Programmatic] at once.
      *
      * ```
      * viewModelScope.launch {
